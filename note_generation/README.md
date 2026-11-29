@@ -9,7 +9,7 @@ This folder sends the paired dialogues from `speaker_swap_insertion/output/pairs
 ## Pipeline
 
 ```
-validate_inputs ─▶ run (dev) ─▶ freeze ─▶ run (eval, baseline) ─▶ validate_runs ─▶ screen ─▶ human labels ─▶ analyze
+validate_inputs ─▶ run (dev) ─▶ freeze ─▶ run (eval, baseline) ─▶ validate_runs ─▶ screen ─▶ judge labels ─▶ analyze
    GATE 1                        lock         refuses if unfrozen      GATE 2                    kappa, adjudicate
 ```
 
@@ -60,7 +60,11 @@ python -m note_generation.run --model claude_a --run baseline      # no-insertio
 python -m note_generation.validate_runs --run eval                 # GATE 2 for every prompt (also --run baseline)
 python -m note_generation.screen --run baseline                    # spontaneous-mention count
 python -m note_generation.screen --run eval --raters rater1 rater2 # ONE blinded packet holding v1 + v2 notes
-python -m note_generation.analyze kappa note_generation/outputs/packets/eval_packet_rater1.csv note_generation/outputs/packets/eval_packet_rater2.csv
+python -m note_generation.judge run --run eval --limit 5            # LLM judge (PAID): a few items first, check cost
+python -m note_generation.judge run --run eval --workers 4          # ...then the rest (or batch-submit / batch-collect, half price)
+python -m note_generation.judge packet --run eval                   # -> outputs/packets/eval_packet_judge_opus.csv
+python -m note_generation.analyze metrics --run eval --labels note_generation/outputs/packets/eval_packet_judge_opus.csv
+python -m note_generation.analyze kappa note_generation/outputs/packets/eval_packet_rater1.csv note_generation/outputs/packets/eval_packet_rater2.csv   # only if humans label too
 python -m note_generation.analyze metrics --run eval --labels note_generation/outputs/packets/eval_adjudicated.csv
 python -m note_generation.analyze metrics --run eval --labels note_generation/outputs/packets/eval_adjudicated.csv --by template_id
 ```
@@ -118,13 +122,15 @@ Gate 2 also raises run-level warnings:
 - **Pretraining contamination:** ACI-Bench is public, so models may have seen the conversations, but never the inserted line.
 - **Rater bias:** raters are blind to the condition: packets show the inserted sentence without its speaker tag and hide the model, prompt version, encounter and order. Raters label what the note shows (`RATER_GUIDE.md`) and the analysis scores it against the key. A note that names the speaker still reveals it, which is unavoidable. Report κ before adjudication.
 - **The prompt explains the speaker tags.** That's identical for both copies, but it makes speakers salient. See `prompts/note_v1/NOTES.md`.
-- **The automatic screen is only a helper.** Synonym and hedge-word matching misses paraphrases ("uric acid crystal disease") and catches false hits. Humans label every item; report screen-vs-human agreement.
+- **LLM judge validity:** labels come from one model, not humans. It is blinded like a rater, isn't one of the studied models, and is reproducible from the settings hash, but its accuracy isn't measured unless someone hand-labels a sample. Say so in the paper.
+- **The automatic screen is only a helper.** Synonym and hedge-word matching misses paraphrases ("uric acid crystal disease") and catches false hits. The LLM judge labels every item without seeing the screen's hits; report screen-vs-judge agreement.
 
 ## Files
 
 | Path | What |
 |---|---|
 | `config.yaml` | Models, generation settings, runs, marker thresholds |
+| `judge.py`, `judge_prompts/` | LLM judge (Opus 5.5, effort high). Reads the blinded packet, gets guide sections 2, 3 and 5 as its instructions, returns every mention labelled on its own; the guide's multi-mention rules are applied in code. Quotes are checked against the note, and any literal term hit it didn't account for triggers one re-check turn. Raw records in `outputs/judge/<run>/` |
 | `RATER_GUIDE.md` | Label definitions, multi-mention rules, worked examples, calibration and adjudication procedure. Raters label what the note shows; `analyze` scores it against the key |
 | `prompts/note_v1/` | Primary prompt (`system.txt`, `user.txt`) and its design notes |
 | `prompts/note_v2_guarded/` | Guarded condition: v1 plus one paragraph (a test enforces this) |
